@@ -5,3 +5,4 @@ wikiyou.db
 wikiyou.db-wal
 wikiyou.db-shm
 wikiyou.db-journal
+wikiyou.db.pre-full-upgrade.bak
