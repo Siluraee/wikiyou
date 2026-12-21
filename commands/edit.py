@@ -1,179 +1,22 @@
 import discord
-from discord import app_commands, ui
+from discord import app_commands
+from wiki_data import change
+from wiki_services import WikiModal,modal_input,editable,section_key,section_autocomplete,changed
 
-from wiki_data import get_article, SECTIONS
-
-from wiki_ui import ArticleView
-
-
-class EditArticleModal(ui.Modal):
-
-    def __init__(self, article, section):
-
-        super().__init__(
-            title=f"Edit {section}"
-        )
-
-        self.article = article
-        self.section = section
-
-        self.original_text = (
-            article.sections[section]
-        )
-
-        self.article_input = ui.TextInput(
-
-            style=discord.TextStyle.paragraph,
-
-            default=self.original_text or None,
-
-            placeholder=(
-                "Write your contribution here..."
-            ),
-
-            max_length=2000,
-
-            required=False
-        )
-
-        self.add_item(
-
-            ui.Label(
-
-                text=section,
-
-                description=(
-                    "Your changes will be saved "
-                    "in the article's revision history."
-                ),
-
-                component=self.article_input
-            )
-        )
-
-
-    async def on_submit(self, interaction):
-
-        if (
-            self.article.sections[self.section]
-            != self.original_text
-        ):
-
-            await interaction.response.send_message(
-
-                "Someone else edited this section. "
-                "Please reopen it and try again.",
-
-                ephemeral=True
-            )
-
-            return
-
-        new_text = (
-            self.article_input.value.strip()
-        )
-
-        if new_text != self.original_text:
-
-            self.article.sections[self.section] = (
-                new_text
-            )
-
-            self.article.record(
-
-                interaction.user,
-
-                self.section,
-
-                before=self.original_text,
-
-                after=new_text
-            )
-
-        page = list(
-
-            self.article.sections
-
-        ).index(self.section)
-
-        await interaction.response.send_message(
-
-            view=ArticleView(
-
-                self.article,
-
-                page
-            ),
-
-            ephemeral=True
-        )
-
+class EditModal(WikiModal):
+    def __init__(self,article,section):
+        super().__init__(title="Edit section")
+        self.article,self.section=article,section
+        self.body=modal_input(self,section,article.sections[section],required=False,long=True)
+    async def on_submit(self,interaction):
+        a=change(self.article.guild_id,self.article.user_id,interaction.user,self.section,
+                 lambda article: article.sections.__setitem__(self.section,self.body.value.strip()),
+                 expected=self.article.revision)
+        await changed(interaction,a,f"Edited {self.section}",page=list(a.sections).index(self.section))
 
 def register(wiki):
-
-    @wiki.command(
-
-        name="edit",
-
-        description="Edit a section of a member's wiki"
-    )
-
-    @app_commands.describe(
-
-        user="Whose wiki do you want to edit?",
-
-        section="Which section do you want to edit?"
-    )
-
-    @app_commands.choices(
-
-        section=[
-
-            app_commands.Choice(
-
-                name=section,
-
-                value=section
-            )
-
-            for section in SECTIONS
-        ]
-    )
-
-    async def edit(
-
-        interaction: discord.Interaction,
-
-        user: discord.Member,
-
-        section: app_commands.Choice[str]
-    ):
-
-        article = get_article(
-
-            interaction.guild_id,
-
-            user.id
-        )
-
-        if article is None:
-
-            await interaction.response.send_message(
-
-                "This member doesn't have an article yet. "
-                "Use `/wiki create` first.",
-
-                ephemeral=True
-            )
-
-            return
-
-        await interaction.response.send_modal(
-
-            EditArticleModal(
-
-                article,
-
-                section.value
-            )
-        )
+    @wiki.command(name="edit",description="Edit an existing section through a pop-up form")
+    @app_commands.autocomplete(section=section_autocomplete)
+    async def edit(interaction: discord.Interaction,user: discord.Member,section: str):
+        article=editable(interaction,user)
+        await interaction.response.send_modal(EditModal(article,section_key(article,section)))
