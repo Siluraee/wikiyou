@@ -96,7 +96,7 @@ class HomeView(ui.LayoutView):
                 server_articles(guild.id)
             )
 
-            article.views += 1
+            article.add_view()
 
             await interaction.response.edit_message(
                 view=ArticleView(article)
