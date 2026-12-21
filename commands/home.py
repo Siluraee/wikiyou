@@ -1,223 +1,58 @@
 import random
-
 import discord
 from discord import ui
-
-from wiki_data import open_article, server_articles
-
-from wiki_ui import (
-    ArticleView,
-    divider,
-    panel,
-    safe,
-    text
-)
-
+from wiki_data import open_article,open_by_id,server_articles,WikiError
+from wiki_ui import divider,panel,safe,text,replace_article
+from wiki_services import featured_article
 
 class HomeView(ui.LayoutView):
-
-    def __init__(self, guild):
-
+    def __init__(self,guild):
         super().__init__(timeout=900)
-
-        self.guild = guild
-
-        articles = server_articles(guild.id)
-
-        edits = sum(
-            article.revision
-            for article in articles
-        )
-
-        featured = max(
-            articles,
-            key=lambda article: article.views,
-            default=None
-        )
-
-        # RECENT ARTICLES
-
-        latest = "\n".join(
-
-            f"• **{safe(article.name)}** — "
-            f"Revision {article.revision}"
-
-            for article in articles[-5:][::-1]
-
-        ) or (
-            "*No articles yet. "
-            "Use /wiki create to begin.*"
-        )
-
-        # MEMBER SELECTION
-
-        member_select = ui.UserSelect(
-            placeholder="Find a member's article..."
-        )
-
+        articles=server_articles(guild.id)
+        edits=sum(a.revision for a in articles)
+        featured=featured_article(guild.id)
+        latest=sorted(articles,key=lambda a:a.created_at,reverse=True)[:5]
+        recent="\n".join(f"• **{safe(a.name)}** — Revision {a.revision}" for a in latest)
+        member_menu=ui.UserSelect(placeholder="Find a member's article...")
         async def browse(interaction):
-
-            member = member_select.values[0]
-
-            if not isinstance(member, discord.Member):
-
-                member = await interaction.guild.fetch_member(
-                    member.id
-                )
-
-            await interaction.response.edit_message(
-
-                view=ArticleView(
-                    open_article(member)
-                )
-            )
-
-            self.stop()
-
-        member_select.callback = browse
-
-        # HOMEPAGE BUTTONS
-
-        random_button = ui.Button(
-            label="Random article",
-            emoji="🎲",
-            style=discord.ButtonStyle.primary,
-            disabled=not articles,
-        )
-
-        refresh_button = ui.Button(
-            label="Refresh",
-            style=discord.ButtonStyle.secondary
-        )
-
+            try:
+                member=member_menu.values[0]
+                if not isinstance(member,discord.Member):
+                    member=await interaction.guild.fetch_member(member.id)
+                await replace_article(interaction,open_article(member))
+                self.stop()
+            except WikiError as error:
+                await interaction.response.send_message(str(error),ephemeral=True)
+        member_menu.callback=browse
+        random_button=ui.Button(label="Random article",emoji="🎲",style=discord.ButtonStyle.primary,disabled=not articles)
+        refresh=ui.Button(label="Refresh")
         async def random_article(interaction):
-
-            article = random.choice(
-                server_articles(guild.id)
-            )
-
-            article.add_view()
-
-            await interaction.response.edit_message(
-                view=ArticleView(article)
-            )
-
+            choices=server_articles(guild.id)
+            if not choices:
+                return await interaction.response.send_message("There are no wiki articles yet.",ephemeral=True)
+            a=random.choice(choices)
+            try:
+                await replace_article(interaction,open_by_id(guild.id,a.user_id))
+                self.stop()
+            except WikiError as error:
+                await interaction.response.send_message(str(error),ephemeral=True)
+        async def refresh_home(interaction):
+            await interaction.response.edit_message(view=HomeView(guild),attachments=[])
             self.stop()
-
-        async def refresh(interaction):
-
-            await interaction.response.edit_message(
-                view=HomeView(guild)
-            )
-
-            self.stop()
-
-        random_button.callback = random_article
-        refresh_button.callback = refresh
-
-        # FEATURED ARTICLE
-
-        featured_text = (
-
-            f"**{safe(featured.name)}**\n"
-
-            f"-# {featured.views} views • "
-            f"{featured.revision} revisions"
-
-            if featured
-
-            else (
-                "*The server's stories are "
-                "waiting to be written.*"
-            )
-        )
-
-        featured_content = text(
-            f"## Featured article\n"
-            f"{featured_text}"
-        )
-
+        random_button.callback,refresh.callback=random_article,refresh_home
+        blocks=[text("# WikiYou\n-# The unofficial encyclopedia of your server"),divider(),
+                text(f"## Welcome to {safe(guild.name)}\n"
+                     f"**{len(articles)}** articles  •  **{edits}** revisions"),divider()]
         if featured:
-
-            featured_content = ui.Section(
-
-                featured_content,
-
-                accessory=ui.Thumbnail(
-                    featured.avatar_url
-                ),
-            )
-
-        # HOMEPAGE LAYOUT
-
-        self.add_item(
-
-            panel(
-
-                text(
-                    "# WikiYou\n"
-                    "-# The unofficial encyclopedia "
-                    "of your server"
-                ),
-
-                divider(),
-
-                text(
-                    f"## Welcome to {safe(guild.name)}\n"
-
-                    "Discover the biographies, legends, "
-                    "and inside jokes written by your "
-                    "community.\n\n"
-
-                    f"**{len(articles)}** articles  •  "
-                    f"**{edits}** revisions"
-                ),
-
-                divider(),
-
-                featured_content,
-
-                divider(),
-
-                text(
-                    f"## Recently created\n"
-                    f"{latest}"
-                ),
-
-                divider(),
-
-                text(
-                    "## Explore the encyclopedia"
-                ),
-
-                ui.ActionRow(
-                    member_select
-                ),
-
-                ui.ActionRow(
-                    random_button,
-                    refresh_button
-                ),
-
-                text(
-                    "-# Start an article with /wiki create "
-                    "• Fictional server lore"
-                ),
-            )
-        )
-
+            blocks.extend([ui.Section(text(f"## Featured article\n**{safe(featured.name)}**\n"
+                        f"-# {featured.views} views • {featured.revision} revisions"),
+                        accessory=ui.Thumbnail(featured.avatar_url)),divider()])
+        blocks.extend([text("## Recently created"+("\n"+recent if recent else "")),divider(),
+                       text("## Explore the encyclopedia"),ui.ActionRow(member_menu),
+                       ui.ActionRow(random_button,refresh),text("-# Start an article with /wiki create")])
+        self.add_item(panel(*blocks))
 
 def register(wiki):
-
-    @wiki.command(
-        name="home",
-        description="Open this server's WikiYou homepage"
-    )
-
-    async def home(
-        interaction: discord.Interaction
-    ):
-
-        await interaction.response.send_message(
-            view=HomeView(interaction.guild)
-        )
+    @wiki.command(name="home",description="View the WikiYou homepage")
+    async def home(interaction: discord.Interaction):
+        await interaction.response.send_message(view=HomeView(interaction.guild))
