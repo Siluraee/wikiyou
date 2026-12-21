@@ -1,13 +1,15 @@
 import discord
 from discord import ui
 
-from wiki_ui import divider, panel, text
+from wiki_ui import panel, divider, text
 
 
 def register(wiki):
 
     @wiki.command(
+
         name="help",
+
         description="Browse WikiYou commands"
     )
 
@@ -22,43 +24,77 @@ def register(wiki):
             panel(
 
                 text(
+
                     "# WikiYou • Help\n"
-                    "-# The encyclopedia's command directory"
+
+                    "-# The encyclopedia's "
+                    "command directory"
                 ),
 
                 divider(),
 
                 text(
-                    "## Reading\n"
 
-                    "**/wiki home** — Browse the encyclopedia.\n"
+                    "## Reading\n\n"
 
-                    "**/wiki view** — Read a member's article."
+                    "**/wiki home**\n"
+
+                    "Browse the server encyclopedia.\n\n"
+
+                    "**/wiki view**\n"
+
+                    "View a member's wiki article."
                 ),
 
                 divider(),
 
                 text(
-                    "## Contributing\n"
 
-                    "**/wiki create** — Start a new article.\n"
+                    "## Contributing\n\n"
 
-                    "**Edit article** — Contribute to a section.\n"
+                    "**/wiki create**\n"
 
-                    "**History** — Review recorded changes."
+                    "Create a member's wiki article.\n\n"
+
+                    "**/wiki edit**\n"
+
+                    "Edit a section of a member's wiki."
                 ),
 
                 divider(),
 
                 text(
-                    "**/wiki help** — Open this guide.\n"
 
-                    "-# Visual testing edition • "
-                    "Fictional server lore"
+                    "## Customization\n\n"
+
+                    "**/wiki color**\n"
+
+                    "Color the embed of your wiki."
                 ),
+
+                divider(),
+
+                text(
+
+                    "## Assistance\n\n"
+
+                    "**/wiki help**\n"
+
+                    "View the command directory."
+                ),
+
+                divider(),
+
+                text(
+
+                    "-# All articles, contributions, "
+
+                    "and colors are saved."
+                )
             )
         )
 
         await interaction.response.send_message(
+
             view=layout
         )
