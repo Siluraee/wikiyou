@@ -1,180 +1,408 @@
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from copy import deepcopy
+
+import discord
+from discord import ui
 
 
-SECTIONS = (
-    "Overview",
-    "Early life",
-    "Career",
-    "Historical incidents",
-    "Achievements",
-    "Trivia",
-    "References",
-)
+ACCENT = discord.Color(0xB8A9CE)
 
 
-@dataclass
-class Revision:
-    editor_id: int
-    editor_name: str
-    section: str
-    timestamp: int
+def safe(text):
+
+    text = " ".join(str(text).split())
+
+    return discord.utils.escape_markdown(
+        discord.utils.escape_mentions(text)
+    )
 
 
-@dataclass
-class Article:
-    guild_id: int
-    user_id: int
-    name: str
-    avatar_url: str
-    occupation: str
-    sections: dict[str, str]
-    preview: bool = False
-    views: int = 0
-    history: list[Revision] = field(default_factory=list)
+def panel(*children):
 
-    def record(self, editor, section):
+    return ui.Container(
+        *children,
+        accent_colour=ACCENT
+    )
 
-        self.history.append(
-            Revision(
-                editor_id=editor.id,
-                editor_name=editor.display_name,
-                section=section,
-                timestamp=int(
-                    datetime.now(timezone.utc).timestamp()
+
+def text(content):
+    return ui.TextDisplay(content)
+
+
+def divider():
+
+    return ui.Separator(
+        spacing=discord.SeparatorSpacing.small
+    )
+
+
+class ArticleView(ui.LayoutView):
+
+    def __init__(self, article, page=0):
+
+        super().__init__(timeout=900)
+
+        self.article = article
+        self.page = page
+        self.names = list(article.sections)
+        self.section = self.names[page]
+
+        self.build()
+
+    def build(self):
+
+        article = self.article
+        name = safe(article.name)
+
+        status = (
+            "Sample article"
+            if article.preview
+            else "Community article"
+        )
+
+        body = article.sections[self.section] or (
+            "*This section has not been written yet. "
+            "Select Edit to contribute.*"
+        )
+
+        # SECTION NAVIGATION
+
+        section_menu = ui.Select(
+            placeholder="Contents — select a section",
+
+            options=[
+                discord.SelectOption(
+                    label=section,
+                    value=str(index),
+                    default=index == self.page,
+                )
+
+                for index, section in enumerate(
+                    self.names
+                )
+            ],
+        )
+
+        async def choose(interaction):
+
+            await self.navigate(
+                interaction,
+                int(section_menu.values[0])
+            )
+
+        section_menu.callback = choose
+
+        # BUTTONS
+
+        previous = ui.Button(
+            label="◀",
+            disabled=self.page == 0,
+            style=discord.ButtonStyle.secondary,
+        )
+
+        following = ui.Button(
+            label="▶",
+            disabled=self.page == len(self.names) - 1,
+            style=discord.ButtonStyle.secondary,
+        )
+
+        edit = ui.Button(
+            label="Edit article",
+            emoji="✏️",
+            style=discord.ButtonStyle.primary
+        )
+
+        history = ui.Button(
+            label="History",
+            style=discord.ButtonStyle.secondary
+        )
+
+        home = ui.Button(
+            label="Home",
+            emoji="🏠",
+            style=discord.ButtonStyle.secondary
+        )
+
+        # BUTTON CALLBACKS
+
+        async def go_previous(interaction):
+
+            await self.navigate(
+                interaction,
+                self.page - 1
+            )
+
+        async def go_next(interaction):
+
+            await self.navigate(
+                interaction,
+                self.page + 1
+            )
+
+        async def edit_article(interaction):
+
+            await interaction.response.send_modal(
+                EditSection(self)
+            )
+
+        async def show_history(interaction):
+
+            await interaction.response.send_message(
+                view=HistoryView(article),
+                ephemeral=True
+            )
+
+        async def go_home(interaction):
+
+            from commands.home import HomeView
+
+            await interaction.response.edit_message(
+                view=HomeView(interaction.guild)
+            )
+
+            self.stop()
+
+        previous.callback = go_previous
+        following.callback = go_next
+        edit.callback = edit_article
+        history.callback = show_history
+        home.callback = go_home
+
+        # ARTICLE LAYOUT
+
+        self.add_item(
+
+            panel(
+
+                # Branding
+
+                text(
+                    "# WikiYou\n"
+                    "-# The unofficial encyclopedia "
+                    "of your server"
+                ),
+
+                divider(),
+
+                # Profile information
+
+                ui.Section(
+
+                    text(
+                        f"# {name}\n"
+                        "-# People  /  Server members\n\n"
+                        f"**Occupation:** "
+                        f"{safe(article.occupation)}\n"
+                        "**Affiliation:** Server member\n"
+                        f"**Article:** {status}"
+                    ),
+
+                    accessory=ui.Thumbnail(
+                        article.avatar_url,
+                        description="Member avatar"
+                    ),
+                ),
+
+                divider(),
+
+                # Contents
+
+                text("## Contents"),
+
+                ui.ActionRow(section_menu),
+
+                divider(),
+
+                # Article section
+
+                text(
+                    f"## {self.section}\n"
+                    f"{body}"
+                ),
+
+                divider(),
+
+                # Footer
+
+                text(
+                    f"-# {status} • "
+                    f"Revision {article.revision} • "
+                    f"{article.contributors} contributors • "
+                    f"{article.views} views\n"
+
+                    f"-# Section {self.page + 1} "
+                    f"of {len(self.names)} • "
+                    "Fictional server lore"
+                ),
+
+                # Interactive controls
+
+                ui.ActionRow(
+                    previous,
+                    following,
+                    edit,
+                    history,
+                    home
                 ),
             )
         )
 
-    @property
-    def revision(self):
-        return len(self.history)
+    async def navigate(self, interaction, page):
 
-    @property
-    def contributors(self):
-        return len({
-            entry.editor_id
-            for entry in self.history
-        })
+        if not 0 <= page < len(self.names):
 
+            await interaction.response.defer()
+            return
 
-ARTICLES: dict[tuple[int, int], Article] = {}
+        await interaction.response.edit_message(
+            view=ArticleView(
+                self.article,
+                page
+            )
+        )
 
-
-def get_article(guild_id, user_id):
-    return ARTICLES.get((guild_id, user_id))
+        self.stop()
 
 
-def server_articles(guild_id):
-
-    return [
-        article
-        for (server_id, _), article in ARTICLES.items()
-        if server_id == guild_id
-    ]
+# ARTICLE EDITOR
 
 
-def sample_article(member):
+class EditSection(ui.Modal):
 
-    return Article(
-        guild_id=member.guild.id,
-        user_id=member.id,
-        name=member.display_name,
-        avatar_url=str(
-            member.display_avatar.with_size(256).url
-        ),
-        occupation="Professional yapper",
-        sections={
-            "Overview": (
-                "A legendary figure in fictional server history, "
-                "best known for appearing exactly when the "
-                "conversation gets interesting.\n\n"
-                "Historians remain perplexed by this "
-                "remarkable talent."
+    def __init__(self, origin):
+
+        super().__init__(
+            title=f"Edit {origin.section}"
+        )
+
+        self.origin = origin
+
+        self.original_text = (
+            origin.article.sections[origin.section]
+        )
+
+        self.content = ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            default=self.original_text or None,
+
+            placeholder=(
+                "Write a section of fictional server lore..."
             ),
 
-            "Early life": (
-                "Their origins are shrouded in mystery. "
-                "Citation needed."
+            max_length=2000,
+        )
+
+        self.add_item(
+
+            ui.Label(
+                text=origin.section,
+
+                description=(
+                    "Changes to created articles are "
+                    "visible to other members."
+                ),
+
+                component=self.content,
+            )
+        )
+
+    async def on_submit(self, interaction):
+
+        article = self.origin.article
+        section = self.origin.section
+
+        # Avoid overwriting simultaneous edits
+
+        if article.sections[section] != self.original_text:
+
+            await interaction.response.send_message(
+                "This section was changed while you were "
+                "editing. Reopen the article and try again.",
+                ephemeral=True,
+            )
+
+            return
+
+        if article.preview:
+            article = deepcopy(article)
+
+        article.sections[section] = (
+            self.content.value.strip()
+        )
+
+        article.record(
+            interaction.user,
+            section
+        )
+
+        updated = ArticleView(
+            article,
+            self.origin.page
+        )
+
+        if article.preview:
+
+            await interaction.response.send_message(
+                view=updated,
+                ephemeral=True
+            )
+
+        else:
+
+            await interaction.response.edit_message(
+                view=updated
+            )
+
+            self.origin.stop()
+
+
+# REVISION HISTORY
+
+
+class HistoryView(ui.LayoutView):
+
+    def __init__(self, article):
+
+        super().__init__(timeout=300)
+
+        blocks = [
+            text(
+                "# Revision history\n"
+                f"-# {safe(article.name)} • "
+                f"{article.revision} revisions"
             ),
 
-            "Career": (
-                "A distinguished career in professional yapping."
-            ),
+            divider(),
+        ]
 
-            "Historical incidents": (
-                "### The Great Yapping Incident\n"
-                "An entirely fictional event in server folklore."
-            ),
+        recent = list(
+            enumerate(
+                article.history,
+                start=1
+            )
+        )[-8:]
 
-            "Achievements": (
-                "- Honorary doctorate in nonsense\n"
-                "- Professional Yapper Award"
-            ),
+        for index, revision in reversed(recent):
 
-            "Trivia": (
-                "- Allegedly knows every inside joke.\n"
-                "- Sometimes goes outside."
-            ),
+            blocks.append(
 
-            "References": (
-                "1. Fictional server archives\n"
-                "2. Unofficial historians"
-            ),
-        },
+                text(
+                    f"**Revision #{index} — "
+                    f"{safe(revision.section)}**\n"
 
-        preview=True,
-    )
+                    f"-# {safe(revision.editor_name)} • "
+                    f"<t:{revision.timestamp}:R>"
+                )
+            )
 
+        if not article.history:
 
-def create_article(member, editor, occupation, introduction):
+            blocks.append(
+                text(
+                    "*No revisions recorded "
+                    "for this sample article.*"
+                )
+            )
 
-    key = (member.guild.id, member.id)
-
-    if key in ARTICLES:
-        return ARTICLES[key], False
-
-    sections = {
-        section: ""
-        for section in SECTIONS
-    }
-
-    sections["Overview"] = introduction.strip()
-
-    article = Article(
-        guild_id=member.guild.id,
-        user_id=member.id,
-        name=member.display_name,
-        avatar_url=str(
-            member.display_avatar.with_size(256).url
-        ),
-        occupation=occupation.strip() or "Undocumented",
-        sections=sections,
-    )
-
-    article.record(editor, "Article created")
-
-    ARTICLES[key] = article
-
-    return article, True
-
-
-def open_article(member):
-
-    article = get_article(
-        member.guild.id,
-        member.id
-    )
-
-    if article is None:
-        return sample_article(member)
-
-    article.name = member.display_name
-
-    article.avatar_url = str(
-        member.display_avatar.with_size(256).url
-    )
-
-    article.views += 1
-
-    return article
+        self.add_item(
+            panel(*blocks)
+        )
