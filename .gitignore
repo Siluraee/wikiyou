@@ -1,3 +1,7 @@
 .env
 __pycache__/
 *.pyc
+wikiyou.db
+wikiyou.db-wal
+wikiyou.db-shm
+wikiyou.db-journal
